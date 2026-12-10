@@ -125,12 +125,15 @@
 
   // --- синхронизация с сервером (по желанию) ---
   //
-  // Включается ссылкой вида …/#sync=<адрес приёмника>&key=<ключ> или вставкой такой ссылки
-  // кнопкой «Синхронизация». После этого прогресс, избранное, пометки и история экзаменов
-  // отправляются на приёмник через несколько секунд после каждого изменения.
-  // Адрес и ключ хранятся только в localStorage этого браузера, в коде их нет.
+  // Включается ссылкой вида …/#sync=<адрес приёмника>&key=<ключ> (или ?sync=…&key=…, так
+  // открывает Telegram) либо вставкой такой ссылки кнопкой «Синхронизация». При запуске
+  // тренажёр сначала забирает с приёмника общий прогресс и объединяет его со своим, потом
+  // отправляет изменения через несколько секунд после каждого ответа. Так прогресс общий
+  // для всех устройств. Адрес и ключ хранятся только в localStorage, в коде их нет.
 
   let syncTimer = null;
+  let syncReady = false; // общий прогресс уже забран: до этого ничего не отправляем
+  let syncPending = false;
 
   function readSync() {
     const cfg = readJson(SYNC_KEY);
@@ -140,20 +143,109 @@
   /** Достаёт адрес и ключ из ссылки (или её части после #). null — если в тексте их нет. */
   function parseSyncLink(text) {
     const raw = String(text || '').trim();
-    const hash = raw.includes('#') ? raw.slice(raw.indexOf('#') + 1) : raw;
-    const params = new URLSearchParams(hash);
-    const url = params.get('sync');
-    const key = params.get('key');
-    return url && key && /^https:\/\//.test(url) ? { url, key } : null;
+    const parts = [];
+    const hashAt = raw.indexOf('#');
+    const queryAt = raw.indexOf('?');
+    if (queryAt >= 0) parts.push(raw.slice(queryAt + 1, hashAt > queryAt ? hashAt : undefined));
+    if (hashAt >= 0) parts.push(raw.slice(hashAt + 1));
+    if (queryAt < 0 && hashAt < 0) parts.push(raw);
+    for (const part of parts) {
+      const params = new URLSearchParams(part);
+      const url = params.get('sync');
+      const key = params.get('key');
+      if (url && key && /^https:\/\//.test(url)) return { url, key };
+    }
+    return null;
   }
 
   function enableSync(found) {
+    const current = readSync();
+    if (current && current.url === found.url && current.key === found.key) return;
     writeJson(SYNC_KEY, { url: found.url, key: found.key, lastOk: 0, lastError: '' });
-    sendSync();
+  }
+
+  /** Объединяет общий прогресс с сервера с локальным: по вопросу побеждает более поздний ответ. */
+  function mergeRemote(remote) {
+    let changed = false;
+    const remoteProgress = Core.normalizeProgress(remote && remote.progress);
+    for (const [id, entry] of Object.entries(remoteProgress.questions)) {
+      if (!questionById.has(id)) continue;
+      const local = progress.questions[id];
+      if (!local || (entry.last || 0) > (local.last || 0)) {
+        progress.questions[id] = entry;
+        changed = true;
+      }
+    }
+    if (remote && Array.isArray(remote.favorites)) {
+      const union = Core.normalizeFavorites(favorites.concat(remote.favorites), questionById);
+      if (union.length !== favorites.length) {
+        favorites = union;
+        saveFavorites();
+      }
+    }
+    if (remote && remote.flags && typeof remote.flags === 'object') {
+      const mergedFlags = Core.normalizeFlags({ ...remote.flags, ...flags }, questionById);
+      if (Object.keys(mergedFlags).length !== Object.keys(flags).length) {
+        flags = mergedFlags;
+        saveFlags();
+      }
+    }
+    if (remote && Array.isArray(remote.examHistory)) {
+      const history = loadExamHistory();
+      const known = new Set(history.map((r) => r.at));
+      const added = remote.examHistory.filter((r) => r && typeof r === 'object' && !known.has(r.at));
+      if (added.length) {
+        const all = history.concat(added).sort((a, b) => (b.at || 0) - (a.at || 0));
+        writeJson(EXAM_HISTORY_KEY, all.slice(0, EXAM_HISTORY_LIMIT));
+        changed = true;
+      }
+    }
+    if (changed) saveProgress(progress);
+    return changed;
+  }
+
+  /** Забирает общий прогресс; после этого разрешает отправку. */
+  function pullSync() {
+    const cfg = readSync();
+    if (!cfg) return;
+    const finish = () => {
+      syncReady = true;
+      if (syncPending) sendSync();
+    };
+    try {
+      window
+        .fetch(cfg.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+          body: JSON.stringify({ key: cfg.key, action: 'pull' }),
+        })
+        .then((response) => {
+          if (!response.ok) throw new Error(`ответ ${response.status}`);
+          return response.json();
+        })
+        .then((remote) => {
+          const changed = mergeRemote(remote);
+          syncPending = true; // отправим объединённое, чтобы сервер узнал и локальные ответы
+          if (changed && onHome) renderHome();
+          finish();
+        })
+        .catch(() => {
+          // Сервер недоступен — работаем локально; отправка всё равно безопасна:
+          // сервер сам объединяет прогресс по вопросам и ничего не затирает.
+          syncPending = true;
+          finish();
+        });
+    } catch (error) {
+      finish();
+    }
   }
 
   function scheduleSync() {
     if (!readSync()) return;
+    if (!syncReady) {
+      syncPending = true;
+      return;
+    }
     if (syncTimer) window.clearTimeout(syncTimer);
     syncTimer = window.setTimeout(sendSync, SYNC_DELAY_MS);
   }
@@ -165,6 +257,11 @@
     }
     const cfg = readSync();
     if (!cfg) return;
+    if (!syncReady) {
+      syncPending = true;
+      return;
+    }
+    syncPending = false;
     const body = JSON.stringify({
       key: cfg.key,
       sentAt: Date.now(),
@@ -193,16 +290,23 @@
   }
 
   // Ссылка включения: запоминаем и убираем адрес с ключом из адресной строки.
-  (function takeSyncFromHash() {
-    const found = parseSyncLink(window.location.hash);
-    if (!found) return;
-    window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    enableSync(found);
+  // Telegram дописывает свои параметры в # — их оставляем, ему они нужны.
+  (function takeSyncFromLink() {
+    const found = parseSyncLink(window.location.search + window.location.hash);
+    if (found) {
+      enableSync(found);
+      const hash = new URLSearchParams(window.location.hash.slice(1));
+      hash.delete('sync');
+      hash.delete('key');
+      const rest = hash.toString();
+      window.history.replaceState(null, '', window.location.pathname + (rest ? `#${rest}` : ''));
+    }
+    pullSync();
   })();
 
   // Ушли со страницы или свернули приложение — отправляем, не дожидаясь таймера.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && syncTimer) sendSync();
+    if (document.visibilityState === 'hidden' && (syncTimer || syncPending)) sendSync();
   });
 
   function syncStatusText() {
@@ -217,7 +321,10 @@
   function setupSync() {
     const cfg = readSync();
     if (cfg) {
-      if (window.confirm('Синхронизация включена. Отправить прогресс сейчас?\n\nОтмена — ничего не менять.')) sendSync();
+      if (window.confirm('Синхронизация включена. Обновить прогресс с сервера и отправить свой сейчас?\n\nОтмена — ничего не менять.')) {
+        syncReady = false;
+        pullSync();
+      }
       return;
     }
     const text = window.prompt('Вставьте ссылку синхронизации:');
@@ -228,6 +335,8 @@
       return;
     }
     enableSync(found);
+    syncReady = false;
+    pullSync();
     renderHome();
   }
 
@@ -330,9 +439,11 @@
     return node;
   }
 
+  let onHome = false; // на экране главная: после подтягивания прогресса её можно перерисовать
   function clearRoot() {
     closeLightbox();
     root.textContent = '';
+    onHome = false;
   }
 
   // --- Картинки к вопросам ---
@@ -450,6 +561,7 @@
 
   function renderHome() {
     clearRoot();
+    onHome = true;
 
     const totals = DataTotals();
     const head = el('header', { class: 'top' }, [
@@ -1896,6 +2008,20 @@
   }
 
   // --- запуск ---
+
+  // Открыт как Mini App в Telegram: подключаем его скрипт (только там) и разворачиваем окно на весь экран.
+  if (/tgWebApp/.test(window.location.hash)) {
+    const tg = document.createElement('script');
+    tg.src = 'https://telegram.org/js/telegram-web-app.js';
+    tg.onload = () => {
+      const app = window.Telegram && window.Telegram.WebApp;
+      if (!app) return;
+      app.ready();
+      app.expand();
+      if (typeof app.disableVerticalSwipes === 'function') app.disableVerticalSwipes();
+    };
+    document.head.appendChild(tg);
+  }
 
   renderHome();
 })();
