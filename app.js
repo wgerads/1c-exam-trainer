@@ -17,6 +17,8 @@
   const FLAGS_ID = '__flags'; // вопросы с пометкой «тут ошибка»
   const SESSION_KEY = 'exam1c.session.current.v1'; // незавершённый круг повторения
   const FLAGS_KEY = 'exam1c.flags.v1';
+  const SYNC_KEY = 'exam1c.sync.v1'; // {url, key, lastOk, lastError}: куда отправлять прогресс
+  const SYNC_DELAY_MS = 4000;
 
   const root = document.getElementById('app');
   if (!Core || !DATA || !Array.isArray(DATA.questions)) {
@@ -45,6 +47,7 @@
     } catch (error) {
       storageAvailable = false;
     }
+    scheduleSync();
   }
 
   let progress = loadProgress();
@@ -75,6 +78,7 @@
     } catch (error) {
       storageAvailable = false;
     }
+    scheduleSync();
   }
   let favorites = loadFavorites();
 
@@ -116,6 +120,115 @@
   let flags = Core.normalizeFlags(readJson(FLAGS_KEY), questionById);
   function saveFlags() {
     writeJson(FLAGS_KEY, flags);
+    scheduleSync();
+  }
+
+  // --- синхронизация с сервером (по желанию) ---
+  //
+  // Включается ссылкой вида …/#sync=<адрес приёмника>&key=<ключ> или вставкой такой ссылки
+  // кнопкой «Синхронизация». После этого прогресс, избранное, пометки и история экзаменов
+  // отправляются на приёмник через несколько секунд после каждого изменения.
+  // Адрес и ключ хранятся только в localStorage этого браузера, в коде их нет.
+
+  let syncTimer = null;
+
+  function readSync() {
+    const cfg = readJson(SYNC_KEY);
+    return cfg && typeof cfg.url === 'string' && /^https:\/\//.test(cfg.url) && cfg.key ? cfg : null;
+  }
+
+  /** Достаёт адрес и ключ из ссылки (или её части после #). null — если в тексте их нет. */
+  function parseSyncLink(text) {
+    const raw = String(text || '').trim();
+    const hash = raw.includes('#') ? raw.slice(raw.indexOf('#') + 1) : raw;
+    const params = new URLSearchParams(hash);
+    const url = params.get('sync');
+    const key = params.get('key');
+    return url && key && /^https:\/\//.test(url) ? { url, key } : null;
+  }
+
+  function enableSync(found) {
+    writeJson(SYNC_KEY, { url: found.url, key: found.key, lastOk: 0, lastError: '' });
+    sendSync();
+  }
+
+  function scheduleSync() {
+    if (!readSync()) return;
+    if (syncTimer) window.clearTimeout(syncTimer);
+    syncTimer = window.setTimeout(sendSync, SYNC_DELAY_MS);
+  }
+
+  function sendSync() {
+    if (syncTimer) {
+      window.clearTimeout(syncTimer);
+      syncTimer = null;
+    }
+    const cfg = readSync();
+    if (!cfg) return;
+    const body = JSON.stringify({
+      key: cfg.key,
+      sentAt: Date.now(),
+      progress,
+      favorites,
+      flags,
+      examHistory: loadExamHistory(),
+    });
+    const mark = (patch) => {
+      const current = readSync();
+      if (current) writeJson(SYNC_KEY, { ...current, ...patch });
+    };
+    try {
+      window
+        .fetch(cfg.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+          body,
+          keepalive: body.length < 60000,
+        })
+        .then((response) => mark(response.ok ? { lastOk: Date.now(), lastError: '' } : { lastError: `ответ ${response.status}` }))
+        .catch(() => mark({ lastError: 'нет связи' }));
+    } catch (error) {
+      mark({ lastError: 'нет связи' });
+    }
+  }
+
+  // Ссылка включения: запоминаем и убираем адрес с ключом из адресной строки.
+  (function takeSyncFromHash() {
+    const found = parseSyncLink(window.location.hash);
+    if (!found) return;
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    enableSync(found);
+  })();
+
+  // Ушли со страницы или свернули приложение — отправляем, не дожидаясь таймера.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && syncTimer) sendSync();
+  });
+
+  function syncStatusText() {
+    const cfg = readSync();
+    if (!cfg) return '';
+    if (cfg.lastError) return `Синхронизация включена, последняя отправка не прошла (${cfg.lastError}). Повторю при следующем ответе.`;
+    if (!cfg.lastOk) return 'Синхронизация включена.';
+    const time = new Date(cfg.lastOk).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return `Синхронизация включена · последняя отправка ${time}`;
+  }
+
+  function setupSync() {
+    const cfg = readSync();
+    if (cfg) {
+      if (window.confirm('Синхронизация включена. Отправить прогресс сейчас?\n\nОтмена — ничего не менять.')) sendSync();
+      return;
+    }
+    const text = window.prompt('Вставьте ссылку синхронизации:');
+    if (text === null) return;
+    const found = parseSyncLink(text);
+    if (!found) {
+      window.alert('В этой ссылке нет адреса и ключа синхронизации.');
+      return;
+    }
+    enableSync(found);
+    renderHome();
   }
 
   function flagButton(question) {
@@ -486,8 +599,11 @@
         el('button', { class: 'small', onclick: exportProgress }, 'Сохранить прогресс в файл'),
         el('button', { class: 'small', onclick: importProgress }, 'Загрузить прогресс'),
         el('button', { class: 'small', onclick: reset }, 'Сбросить прогресс'),
+        el('button', { class: 'small', onclick: setupSync }, 'Синхронизация'),
       ]),
     );
+    const syncText = syncStatusText();
+    if (syncText) root.appendChild(el('p', { class: 'muted', style: 'margin-top:8px', text: syncText }));
 
     if (!storageAvailable) {
       root.appendChild(
@@ -1666,9 +1782,11 @@
       passed: result.passed,
       seconds,
       timeUp: Boolean(timeUp),
+      items: result.items.map((item) => ({ id: item.id, ok: Boolean(item.ok), answered: Boolean(item.answered) })),
     });
     writeJson(EXAM_HISTORY_KEY, history.slice(0, EXAM_HISTORY_LIMIT));
     writeJson(EXAM_KEY, null);
+    sendSync();
 
     renderExamResult(result, seconds, timeUp);
   }
