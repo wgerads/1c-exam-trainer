@@ -109,6 +109,23 @@ test('объяснения: ключи совпадают с id вопросов
   }
 });
 
+test('ссылки на ИТС: ключи совпадают с id вопросов, адреса its.1c.ru, файл подключён и кэшируется', () => {
+  const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+  const bank = read('data/questions.js');
+  const ids = new Set(JSON.parse(bank.slice(bank.indexOf('{'), bank.lastIndexOf('}') + 1)).questions.map((x) => x.id));
+  const sandbox = {};
+  new Function('window', read('data/its-links.js'))(sandbox);
+  const entries = Object.entries(sandbox.ITS_LINKS);
+  assert.ok(entries.length > ids.size * 0.9, 'ссылки есть почти у всех вопросов');
+  for (const [id, link] of entries) {
+    assert.ok(ids.has(id), `нет вопроса ${id}`);
+    assert.match(link.url, /^https:\/\/its\.1c\.ru\/db\/v\d+doc\/bookmark\/\w+\/TI\d+$/, `странный адрес у ${id}`);
+    assert.ok(link.title, `нет названия раздела у ${id}`);
+  }
+  assert.ok(read('index.html').includes('data/its-links.js'), 'its-links.js подключён в index.html');
+  assert.ok(read('sw.js').includes("'./data/its-links.js'"), 'its-links.js в кэше service worker');
+});
+
 test('разборы тем: ключи совпадают с темами банка, есть заголовок и текст', () => {
   const read = (file) => readFileSync(new URL(`../data/${file}`, import.meta.url), 'utf8');
   const bank = read('questions.js');

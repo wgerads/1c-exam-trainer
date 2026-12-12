@@ -460,10 +460,45 @@
     return EXPLANATIONS[question.id] || {};
   }
 
+  // --- Ссылки на документацию ИТС (data/its-links.js) ---
+  //
+  // Показываются вместе с объяснением, то есть только после ответа: в тренировке,
+  // в просмотре темы и в разборе экзамена. В Telegram Mini App внешняя ссылка
+  // открывается через WebApp.openLink, иначе — в новой вкладке.
+
+  const ITS_LINKS = window.ITS_LINKS || {};
+
+  function openExternalLink(event) {
+    const app = window.Telegram && window.Telegram.WebApp;
+    if (app && typeof app.openLink === 'function' && app.initData) {
+      event.preventDefault();
+      app.openLink(event.currentTarget.href);
+    }
+  }
+
+  function itsLinkBlock(question) {
+    const link = ITS_LINKS[question.id];
+    if (!link || !link.url) return null;
+    return el('div', { class: 'its-link' }, [
+      '📖 Пояснение в ИТС: ',
+      el('a', {
+        href: link.url,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        title: link.book || null,
+        onclick: openExternalLink,
+        text: link.title,
+      }),
+      link.approx && el('span', { class: 'its-link__note', text: ' — ближайший раздел' }),
+    ]);
+  }
+
   function explanationBlock(question) {
     const text = explanationOf(question).e;
-    if (!text) return null;
-    return el('div', { class: 'explain' }, [el('b', { text: 'Почему так. ' }), text]);
+    const explain = text ? el('div', { class: 'explain' }, [el('b', { text: 'Почему так. ' }), text]) : null;
+    const its = itsLinkBlock(question);
+    if (!explain || !its) return explain || its;
+    return el('div', { class: 'explain-group' }, [explain, its]);
   }
 
   let lightbox = null;
