@@ -15,6 +15,9 @@
   const FAVORITES_ID = '__favorites'; // «тема» из избранных вопросов для сессии и просмотра
   const DAILY_ID = '__daily'; // подборка «На сегодня» из всех тем
   const FLAGS_ID = '__flags'; // вопросы с пометкой «тут ошибка»
+  const MISTAKES_ID = '__mistakes'; // вопросы, где когда-либо ошибались
+  const MISTAKES_DRILL = 30; // сколько самых проблемных берём в тренировку
+  const MISTAKES_PAGE = 30; // сколько вопросов списка показываем за раз
   const SESSION_KEY = 'exam1c.session.current.v1'; // незавершённый круг повторения
   const FLAGS_KEY = 'exam1c.flags.v1';
   const SYNC_KEY = 'exam1c.sync.v1'; // {url, key, lastOk, lastError}: куда отправлять прогресс
@@ -60,6 +63,7 @@
   categoryById.set(FAVORITES_ID, { id: FAVORITES_ID, title: 'Избранное' });
   categoryById.set(DAILY_ID, { id: DAILY_ID, title: 'На сегодня' });
   categoryById.set(FLAGS_ID, { id: FLAGS_ID, title: 'Вопросы с пометкой' });
+  categoryById.set(MISTAKES_ID, { id: MISTAKES_ID, title: 'Мои ошибки' });
   const questionById = new Map(DATA.questions.map((q) => [q.id, q]));
 
   // --- избранное ---
@@ -87,6 +91,7 @@
     if (categoryId === FAVORITES_ID) return favorites.map((id) => questionById.get(id)).filter(Boolean);
     if (categoryId === FLAGS_ID) return Object.keys(flags).map((id) => questionById.get(id)).filter(Boolean);
     if (categoryId === DAILY_ID) return DATA.questions;
+    if (categoryId === MISTAKES_ID) return mistakes().list.map((item) => item.question);
     return questionsByCategory.get(categoryId) || [];
   }
 
@@ -171,8 +176,9 @@
     for (const [id, entry] of Object.entries(remoteProgress.questions)) {
       if (!questionById.has(id)) continue;
       const local = progress.questions[id];
-      if (!local || (entry.last || 0) > (local.last || 0)) {
-        progress.questions[id] = entry;
+      const merged = Core.mergeEntry(local, entry);
+      if (merged !== local) {
+        progress.questions[id] = merged;
         changed = true;
       }
     }
@@ -642,6 +648,7 @@
     const resumeCard = renderResumeCard();
     if (resumeCard) root.appendChild(resumeCard);
     root.appendChild(renderDailyCard());
+    root.appendChild(renderMistakesCard());
 
     root.appendChild(renderExamCard());
 
@@ -1055,7 +1062,7 @@
     root.appendChild(banner);
 
     const card = el('div', { class: 'card' }, []);
-    if (session.categoryId === DAILY_ID || session.categoryId === FAVORITES_ID) {
+    if ([DAILY_ID, FAVORITES_ID, MISTAKES_ID].includes(session.categoryId)) {
       card.appendChild(el('div', { class: 'question__note', text: question.categoryTitle }));
     }
     card.appendChild(
@@ -1178,7 +1185,7 @@
     if (isCorrect) session.stats.correct += 1;
     else session.stats.wrong += 1;
 
-    Core.recordAnswer(progress, question.id, isCorrect);
+    Core.recordAnswer(progress, question.id, isCorrect, Date.now(), Core.wrongOptionIds(question, session.selected));
     saveProgress(progress);
 
     session.answeredIds.add(question.id);
@@ -1214,6 +1221,8 @@
     if (hintText) hintText.remove();
     const explanation = explanationBlock(question);
     if (explanation) root.querySelector('.options').after(explanation);
+    const picks = picksBlock(question);
+    if (picks) root.querySelector('.options').after(picks);
 
     document.getElementById('check').classList.add('hidden');
     document.getElementById('action').classList.add('primary');
@@ -1359,11 +1368,12 @@
     const wrong = session.wrong.slice();
     const retry = () => startSession(session.categoryId, 'all', wrong, 'перерешивание ошибок');
     const isDaily = session.categoryId === DAILY_ID;
+    const isMistakes = session.categoryId === MISTAKES_ID;
 
     const summary = Core.progressFor(questionsOf(session.categoryId), progress);
     root.appendChild(
       el('p', { class: 'muted', style: 'margin-top:12px' }, [
-        `${session.categoryId === FAVORITES_ID ? 'В избранном' : isDaily ? 'Во всём банке' : `В теме «${categoryTitle()}»`} изучено ${summary.known} из ${summary.total} (${summary.percent}%), с ошибками ${summary.errors}.`,
+        `${session.categoryId === FAVORITES_ID ? 'В избранном' : isMistakes ? 'Среди вопросов с ошибками' : isDaily ? 'Во всём банке' : `В теме «${categoryTitle()}»`} изучено ${summary.known} из ${summary.total} (${summary.percent}%), с ошибками ${summary.errors}.`,
       ]),
     );
 
@@ -1374,7 +1384,9 @@
       // все ошибки темы, включая прошлые сессии, — если их больше, чем в этом круге
       summary.errors > wrong.length &&
         el('button', { onclick: () => startSession(session.categoryId, 'errors') }, `Все ошибки (${summary.errors})`),
-      el('button', { onclick: () => startSession(session.categoryId, isDaily ? 'daily' : 'all') }, isDaily ? 'Ещё подборка' : 'Пройти заново'),
+      isMistakes
+        ? el('button', { onclick: renderMistakes }, 'К моим ошибкам')
+        : el('button', { onclick: () => startSession(session.categoryId, isDaily ? 'daily' : 'all') }, isDaily ? 'Ещё подборка' : 'Пройти заново'),
       el('button', { class: 'ghost', onclick: renderHome }, 'К списку тем'),
     ]);
     root.appendChild(foot);
@@ -1402,6 +1414,7 @@
             ]),
             questionImage(question),
             options,
+            picksBlock(question),
             explanationBlock(question),
           ]),
         );
@@ -1529,6 +1542,7 @@
             question.needsReview &&
               el('div', { class: 'question__note', text: '(помечен для проверки: формулировка могла распознаться не полностью)' }),
             options,
+            picksBlock(question),
             explanationBlock(question),
             categoryId === FLAGS_ID && flags[question.id].note &&
               el('div', { class: 'explain explain--hint' }, [el('b', { text: 'Заметка. ' }), flags[question.id].note]),
@@ -1551,6 +1565,186 @@
   function leaveBrowse() {
     browse.active = false;
     renderHome();
+  }
+
+  // --- Мои ошибки: статистика за всё время ---
+
+  const mistakesView = { topic: '', sort: 'share' };
+
+  function mistakes() {
+    return Core.mistakeStats(DATA.categories, DATA.questions, progress);
+  }
+
+  /** «Чаще выбирал: …» — неверные варианты, которые выбирали в этом вопросе. */
+  function picksBlock(question) {
+    const picks = Core.topPicks(question, progress.questions[question.id]).slice(0, 3);
+    if (!picks.length) return null;
+    return el('div', { class: 'picks' }, [
+      el('b', { text: 'Чаще выбирал: ' }),
+      picks.map((p) => `«${p.text}» — ${p.count} ${plural(p.count, 'раз', 'раза', 'раз')}`).join('; '),
+    ]);
+  }
+
+  function renderMistakesCard() {
+    const stats = mistakes();
+    const count = stats.list.length;
+    return el('div', { class: 'card category home-card' }, [
+      el('div', {}, [
+        el('div', { class: 'category__title', text: 'Мои ошибки' }),
+        el('div', {
+          class: 'category__meta',
+          text: count
+            ? `За всё время ошибок ${stats.wrong} в ${count} ${plural(count, 'вопросе', 'вопросах', 'вопросах')}`
+            : 'Здесь будет статистика: на чём вы чаще всего ошибаетесь.',
+        }),
+      ]),
+      el('div', { class: 'category__actions' }, [el('button', { class: 'small', onclick: renderMistakes }, 'Открыть')]),
+    ]);
+  }
+
+  /** Карточка вопроса в списке ошибок: ответ строится только при раскрытии. */
+  function mistakeItem({ question, wrong, seen }) {
+    const body = el('div', { class: 'mistake__body' });
+    const details = el('details', { class: 'card mistake' }, [
+      el('summary', {}, [
+        el('span', { class: 'pill bad', text: `ошибок ${wrong} из ${seen}` }),
+        el('span', { class: 'mistake__topic', text: question.categoryTitle }),
+        el('span', { class: 'mistake__text', text: question.text }),
+      ]),
+      body,
+    ]);
+    details.addEventListener('toggle', () => {
+      if (!details.open || body.firstChild) return;
+      const options = el('div', { class: 'options locked' });
+      question.options.forEach((option, index) => {
+        options.appendChild(
+          el('div', { class: `option${option.correct ? ' is-correct' : ''}` }, [
+            el('span', { class: 'option__key', text: String(index + 1) }),
+            el('span', { class: 'option__text', text: option.text }),
+          ]),
+        );
+      });
+      for (const node of [questionTools(question), questionImage(question), options, picksBlock(question), explanationBlock(question)]) {
+        if (node) body.appendChild(node);
+      }
+    });
+    return details;
+  }
+
+  function renderMistakes() {
+    browse.active = true;
+    browse.categoryId = MISTAKES_ID;
+    session.question = null;
+    clearRoot();
+    window.scrollTo(0, 0);
+
+    const stats = mistakes();
+    root.appendChild(
+      el('header', { class: 'top' }, [
+        el('div', { class: 'brand' }, [el('strong', { text: 'Мои ошибки' }), el('span', { text: 'статистика за всё время' })]),
+        el('div', { class: 'row' }, [el('button', { class: 'ghost small', onclick: leaveBrowse, title: 'К списку тем (Esc)' }, 'Назад')]),
+      ]),
+    );
+
+    const accuracy = stats.accuracy === null ? '—' : `${Math.round(stats.accuracy * 100)}%`;
+    root.appendChild(
+      el('div', { class: 'summary__grid mistakes__totals' }, [
+        el('div', { class: 'stat' }, [el('b', { text: String(stats.answers) }), 'ответов всего']),
+        el('div', { class: 'stat' }, [el('b', { text: String(stats.wrong) }), 'ошибок']),
+        el('div', { class: 'stat' }, [el('b', { text: accuracy }), 'верных']),
+        el('div', { class: 'stat' }, [el('b', { text: String(stats.list.length) }), 'вопросов с ошибками']),
+      ]),
+    );
+    if (!stats.list.length) {
+      root.appendChild(el('div', { class: 'card empty', text: 'Ошибок пока нет.' }));
+      return;
+    }
+
+    // Темы: нажатие отбирает вопросы темы, повторное — снимает отбор.
+    const topicsCard = el('section', { class: 'card' });
+    const listHead = el('div', { class: 'mistakes__head' });
+    const list = el('div', { class: 'mistakes__list' });
+    const more = el('div', { class: 'toolbar' });
+    const topics = stats.topics.filter((t) => t.wrong > 0);
+    if (!topics.some((t) => t.id === mistakesView.topic)) mistakesView.topic = '';
+    let limit = MISTAKES_PAGE;
+
+    function drawTopics() {
+      topicsCard.textContent = '';
+      const sortButton = (value, label) =>
+        el('button', {
+          class: `small${mistakesView.sort === value ? ' is-on' : ''}`,
+          'aria-pressed': mistakesView.sort === value ? 'true' : 'false',
+          onclick: () => { mistakesView.sort = value; drawTopics(); },
+        }, label);
+      topicsCard.appendChild(
+        el('div', { class: 'row spread' }, [
+          el('h2', { text: 'Темы' }),
+          el('div', { class: 'row mistakes__sort' }, [sortButton('share', 'по доле'), sortButton('count', 'по числу')]),
+        ]),
+      );
+      for (const topic of Core.sortTopics(topics, mistakesView.sort)) {
+        const percent = Math.round(topic.share * 100);
+        topicsCard.appendChild(
+          el('button', {
+            type: 'button',
+            class: `mistakes__topic${mistakesView.topic === topic.id ? ' is-on' : ''}`,
+            'aria-pressed': mistakesView.topic === topic.id ? 'true' : 'false',
+            onclick: () => select(mistakesView.topic === topic.id ? '' : topic.id),
+          }, [
+            el('span', { class: 'forecast__title', text: topic.title }),
+            el('b', { class: 'forecast__percent', text: `${percent}%` }),
+            el('span', { class: 'category__meta', text: `ошибок ${topic.wrong} из ${topic.attempts} ${plural(topic.attempts, 'ответа', 'ответов', 'ответов')}` }),
+            el('span', { class: 'bar' }, [el('i', { class: 'bad', style: `width:${percent}%` })]),
+          ]),
+        );
+      }
+    }
+
+    const filtered = () => stats.list.filter((item) => !mistakesView.topic || item.question.categoryId === mistakesView.topic);
+
+    function drawList() {
+      const items = filtered();
+      const count = Math.min(MISTAKES_DRILL, items.length);
+      const topic = topics.find((t) => t.id === mistakesView.topic);
+      const filter = el('select', { class: 'mistakes__filter', 'aria-label': 'Отбор по теме' }, [
+        el('option', { value: '', text: 'Все темы' }),
+        ...topics.map((t) => el('option', { value: t.id, text: `${t.title} (${t.questions})` })),
+      ]);
+      filter.value = mistakesView.topic;
+      filter.addEventListener('change', () => select(filter.value));
+      listHead.textContent = '';
+      listHead.appendChild(el('h2', { text: `Вопросы с ошибками: ${items.length}` }));
+      listHead.appendChild(filter);
+      listHead.appendChild(
+        el('button', {
+          class: 'primary',
+          onclick: () => {
+            browse.active = false;
+            startSession(MISTAKES_ID, 'all', items.slice(0, count).map((item) => item.question), topic ? topic.title : 'самые частые');
+          },
+        }, `Прорешать эти вопросы (${count})`),
+      );
+      list.textContent = '';
+      for (const item of items.slice(0, limit)) list.appendChild(mistakeItem(item));
+      more.textContent = '';
+      if (items.length > limit) {
+        more.appendChild(
+          el('button', { class: 'small', onclick: () => { limit += MISTAKES_PAGE; drawList(); } }, `Показать ещё (${items.length - limit})`),
+        );
+      }
+    }
+
+    function select(topicId) {
+      mistakesView.topic = topicId;
+      limit = MISTAKES_PAGE;
+      drawTopics();
+      drawList();
+    }
+
+    for (const node of [topicsCard, listHead, list, more]) root.appendChild(node);
+    drawTopics();
+    drawList();
   }
 
   // --- Разбор темы (data/guides.js) ---
@@ -1918,7 +2112,9 @@
     const seconds = Math.round((finishedAt - exam.startedAt) / 1000);
 
     // Ответы экзамена попадают в общий прогресс: ошибки появятся в «Ошибки» по темам.
-    result.items.forEach((item) => Core.recordAnswer(progress, item.id, item.ok));
+    result.items.forEach((item, i) =>
+      Core.recordAnswer(progress, item.id, item.ok, Date.now(), Core.wrongOptionIds(exam.questions[i], item.selected)),
+    );
     saveProgress(progress);
 
     const history = loadExamHistory();
@@ -2009,6 +2205,7 @@
           el('div', { class: 'question', text: question.text }),
           questionImage(question),
           options,
+          picksBlock(question),
           explanationBlock(question),
         ]),
       );

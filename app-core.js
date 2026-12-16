@@ -86,8 +86,112 @@
         streak,
         box,
       };
+      const wrongPicks = normalizePicks(value.wrongPicks);
+      if (wrongPicks) out.questions[id].wrongPicks = wrongPicks;
     }
     return out;
+  }
+
+  // --- Какие неверные варианты выбирались ---
+  //
+  // entry.wrongPicks = { id варианта: сколько раз выбран }. Ключ — id, а не позиция:
+  // на экране варианты перемешиваются. У старых записей поля нет.
+
+  /** Только положительные целые счётчики; null, если считать нечего. */
+  function normalizePicks(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const out = {};
+    for (const [id, value] of Object.entries(raw)) {
+      const count = Math.floor(Number(value));
+      if (Number.isFinite(count) && count > 0) out[id] = count;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  /** id выбранных неверных вариантов (selected — индексы). */
+  function wrongOptionIds(question, selected) {
+    return Array.from(new Set(selected || []))
+      .map((i) => question.options[i])
+      .filter((option) => option && option.correct !== true && option.id !== undefined)
+      .map((option) => option.id);
+  }
+
+  /**
+   * Объединение записей вопроса с двух устройств. Статус берётся из записи с более поздним
+   * ответом (при равенстве — своей), а счётчики и выбранные варианты — максимум из двух:
+   * так повторная синхронизация ничего не удваивает и не стирает.
+   */
+  function mergeEntry(local, remote) {
+    if (!local) return remote;
+    const winner = (remote.last || 0) > (local.last || 0) ? remote : local;
+    const merged = { ...winner };
+    let changed = false;
+    for (const key of ['seen', 'correct', 'wrong']) {
+      merged[key] = Math.max(local[key] || 0, remote[key] || 0);
+      if (merged[key] !== (winner[key] || 0)) changed = true;
+    }
+    const picks = { ...(local.wrongPicks || {}) };
+    for (const [id, count] of Object.entries(remote.wrongPicks || {})) picks[id] = Math.max(picks[id] || 0, count);
+    if (Object.entries(picks).some(([id, count]) => (winner.wrongPicks || {})[id] !== count)) {
+      merged.wrongPicks = picks;
+      changed = true;
+    }
+    return changed ? merged : winner;
+  }
+
+  /** Неверные варианты вопроса, самые частые первыми: [{ id, text, count }]. */
+  function topPicks(question, entry) {
+    const picks = (entry && entry.wrongPicks) || {};
+    return question.options
+      .filter((option) => option.correct !== true && picks[option.id] > 0)
+      .map((option) => ({ id: option.id, text: option.text, count: picks[option.id] }))
+      .sort((a, b) => b.count - a.count);
+  }
+
+  // --- Статистика ошибок за всё время ---
+
+  /** Темы: по доле ошибок (by = 'share') или по их числу (by = 'count'). */
+  function sortTopics(topics, by) {
+    const byShare = (a, b) => b.share - a.share;
+    const byCount = (a, b) => b.wrong - a.wrong;
+    const [first, second] = by === 'count' ? [byCount, byShare] : [byShare, byCount];
+    return topics.slice().sort((a, b) => first(a, b) || second(a, b));
+  }
+
+  /**
+   * Сводка по счётчикам seen/wrong: общий итог, темы с ответами и вопросы с ошибками.
+   * Вопросы идут по числу ошибок, затем по их доле, затем те, где последний ответ неверный.
+   */
+  function mistakeStats(categories, questions, progress) {
+    const titles = new Map((categories || []).map((c) => [c.id, c.title]));
+    const topics = new Map();
+    const list = [];
+    let answers = 0;
+    let wrong = 0;
+    for (const question of questions) {
+      const entry = progress.questions[question.id];
+      if (!entry || !entry.seen) continue;
+      answers += entry.seen;
+      wrong += entry.wrong;
+      const id = question.categoryId;
+      if (!topics.has(id)) topics.set(id, { id, title: titles.get(id) || id, attempts: 0, wrong: 0, questions: 0 });
+      const topic = topics.get(id);
+      topic.attempts += entry.seen;
+      topic.wrong += entry.wrong;
+      if (entry.wrong > 0) {
+        topic.questions += 1;
+        list.push({ question, wrong: entry.wrong, seen: entry.seen, ok: entry.ok, last: entry.last });
+      }
+    }
+    list.sort((a, b) => b.wrong - a.wrong || b.wrong / b.seen - a.wrong / a.seen || Number(a.ok) - Number(b.ok) || b.last - a.last);
+    const withShare = Array.from(topics.values(), (t) => ({ ...t, share: t.wrong / t.attempts }));
+    return {
+      answers,
+      wrong,
+      accuracy: answers ? (answers - wrong) / answers : null,
+      topics: sortTopics(withShare, 'share'),
+      list,
+    };
   }
 
   /** Избранное: массив id вопросов без повторов, только известные id (если список передан). */
@@ -109,7 +213,8 @@
       : favorites.concat(questionId);
   }
 
-  function recordAnswer(progress, questionId, isCorrect, now) {
+  /** wrongIds — id выбранных неверных вариантов (см. wrongOptionIds). */
+  function recordAnswer(progress, questionId, isCorrect, now, wrongIds) {
     const stamp = now || Date.now();
     const prev = progress.questions[questionId] || { seen: 0, correct: 0, wrong: 0, ok: false, last: 0, streak: 0, box: 0 };
     const prevBox = prev.box || 0;
@@ -123,6 +228,9 @@
       streak: isCorrect ? (prev.streak || 0) + 1 : 0,
       box: !isCorrect ? 0 : advance ? Math.min(MAX_BOX, prevBox + 1) : prevBox,
     };
+    const picks = { ...(prev.wrongPicks || {}) };
+    for (const id of wrongIds || []) picks[id] = (picks[id] || 0) + 1;
+    if (Object.keys(picks).length) progress.questions[questionId].wrongPicks = picks;
     return progress;
   }
 
@@ -410,5 +518,10 @@
     shuffleOrder,
     normalizeOrder,
     normalizeFlags,
+    wrongOptionIds,
+    mergeEntry,
+    topPicks,
+    mistakeStats,
+    sortTopics,
   };
 });

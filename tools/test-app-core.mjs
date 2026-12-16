@@ -269,3 +269,58 @@ test('normalizeFlags: неизвестные id и мусор отбрасыва
   assert.deepEqual(Core.normalizeFlags([], known), {});
   assert.deepEqual(Core.normalizeFlags(null), {});
 });
+
+test('wrongPicks: копятся по id вариантов, верный ответ их не стирает, порядок показа не важен', () => {
+  const item = { id: 'a', options: [{ id: 'x', text: 'X' }, { id: 'y', text: 'Y', correct: true }, { id: 'z', text: 'Z' }] };
+  assert.deepEqual(Core.wrongOptionIds(item, [2, 1, 2]), ['z']);
+  const p = Core.emptyProgress();
+  Core.recordAnswer(p, 'a', false, NOON, ['z']);
+  Core.recordAnswer(p, 'a', false, NOON + 1, ['x']);
+  Core.recordAnswer(p, 'a', false, NOON + 2, ['z']);
+  Core.recordAnswer(p, 'a', true, NOON + 3, []);
+  assert.deepEqual(p.questions.a.wrongPicks, { z: 2, x: 1 });
+  assert.deepEqual(Core.topPicks(item, p.questions.a).map((o) => [o.id, o.count]), [['z', 2], ['x', 1]]);
+  assert.deepEqual(Core.topPicks(item, undefined), []);
+});
+
+test('wrongPicks: переживают normalizeProgress, мусор отбрасывается, старые записи без поля', () => {
+  const base = { seen: 2, correct: 0, wrong: 2, ok: false, last: NOON, streak: 0, box: 0 };
+  const p = Core.normalizeProgress({ questions: { a: { ...base, wrongPicks: { x: 2, y: -1, z: 'мусор' } }, b: base, c: { ...base, wrongPicks: [1] } } });
+  assert.deepEqual(p.questions.a.wrongPicks, { x: 2 });
+  assert.equal('wrongPicks' in p.questions.b, false);
+  assert.equal('wrongPicks' in p.questions.c, false);
+});
+
+test('mergeEntry: статус из более поздней записи, счётчики и варианты — максимум, повтор ничего не меняет', () => {
+  const local = { seen: 3, wrong: 2, last: NOON, wrongPicks: { x: 2 } };
+  const remote = { seen: 2, wrong: 1, last: NOON + 1, wrongPicks: { x: 1, z: 1 } };
+  const merged = Core.mergeEntry(local, remote);
+  assert.equal(merged.seen, 3);
+  assert.equal(merged.wrong, 2);
+  assert.equal(merged.last, NOON + 1);
+  assert.deepEqual(merged.wrongPicks, { x: 2, z: 1 });
+  assert.equal(Core.mergeEntry(merged, remote), merged);
+  const older = { seen: 1, last: NOON - 1 };
+  assert.equal(Core.mergeEntry(local, older), local);
+  assert.equal(Core.mergeEntry(undefined, remote), remote);
+});
+
+test('mistakeStats: итоги, темы по доле и по числу, вопросы по убыванию ошибок', () => {
+  const list = [q('a', [0], { categoryId: 'c1' }), q('b', [0], { categoryId: 'c1' }), q('c', [0], { categoryId: 'c2' }), q('d', [0], { categoryId: 'c3' })];
+  const categories = [{ id: 'c1', title: 'Первая' }, { id: 'c2', title: 'Вторая' }, { id: 'c3', title: 'Третья' }];
+  const p = Core.normalizeProgress({
+    questions: {
+      a: { seen: 6, correct: 5, wrong: 1, ok: true, last: NOON },
+      b: { seen: 4, correct: 1, wrong: 3, ok: false, last: NOON },
+      c: { seen: 2, correct: 0, wrong: 2, ok: false, last: NOON },
+      zzz: { seen: 9, correct: 0, wrong: 9, ok: false, last: NOON },
+    },
+  });
+  const stats = Core.mistakeStats(categories, list, p);
+  assert.deepEqual([stats.answers, stats.wrong], [12, 6]);
+  assert.equal(stats.accuracy, 0.5);
+  assert.deepEqual(stats.list.map((x) => x.question.id), ['b', 'c', 'a']);
+  assert.deepEqual(stats.topics.map((t) => t.id), ['c2', 'c1']);
+  assert.deepEqual(Core.sortTopics(stats.topics, 'count').map((t) => t.id), ['c1', 'c2']);
+  assert.equal(Core.mistakeStats(categories, list, Core.emptyProgress()).accuracy, null);
+});
