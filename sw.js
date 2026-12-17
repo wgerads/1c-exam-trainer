@@ -12,7 +12,7 @@
  * приложение при этом работает как обычно, только без офлайн-кэша.
  */
 
-const VERSION = '2026-12-17-nopicks';
+const VERSION = '2026-12-17-images';
 const CACHE = `1c-trainer-${VERSION}`;
 
 const ASSETS = [

@@ -6427,8 +6427,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-2-q024.webp",
-    "w": 309,
-    "h": 178
+    "w": 927,
+    "h": 534
    }
   },
   {
@@ -6653,8 +6653,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-2-q028.webp",
-    "w": 304,
-    "h": 54
+    "w": 912,
+    "h": 162
    }
   },
   {
@@ -13096,8 +13096,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-3-q065.webp",
-    "w": 320,
-    "h": 307
+    "w": 960,
+    "h": 921
    }
   },
   {
@@ -14375,8 +14375,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-4-q016.webp",
-    "w": 316,
-    "h": 186
+    "w": 948,
+    "h": 558
    }
   },
   {
@@ -14557,8 +14557,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-4-q019.webp",
-    "w": 318,
-    "h": 205
+    "w": 954,
+    "h": 615
    }
   },
   {
@@ -18077,8 +18077,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-5-q009.webp",
-    "w": 309,
-    "h": 161
+    "w": 927,
+    "h": 483
    }
   },
   {
@@ -19862,8 +19862,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-5-q039.webp",
-    "w": 318,
-    "h": 185
+    "w": 954,
+    "h": 555
    }
   },
   {
@@ -20936,8 +20936,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-5-q056.webp",
-    "w": 318,
-    "h": 168
+    "w": 954,
+    "h": 504
    }
   },
   {
@@ -40293,8 +40293,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-10-q077.webp",
-    "w": 318,
-    "h": 269
+    "w": 954,
+    "h": 807
    }
   },
   {
@@ -41355,8 +41355,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-10-q093.webp",
-    "w": 314,
-    "h": 41
+    "w": 942,
+    "h": 123
    }
   },
   {
@@ -41424,8 +41424,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-10-q094.webp",
-    "w": 314,
-    "h": 41
+    "w": 942,
+    "h": 123
    }
   },
   {
@@ -41630,8 +41630,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-10-q097.webp",
-    "w": 318,
-    "h": 354
+    "w": 954,
+    "h": 1062
    }
   },
   {
@@ -41699,8 +41699,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-10-q098.webp",
-    "w": 329,
-    "h": 354
+    "w": 987,
+    "h": 1062
    }
   },
   {
@@ -41768,8 +41768,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-10-q099.webp",
-    "w": 318,
-    "h": 357
+    "w": 954,
+    "h": 1071
    }
   },
   {
@@ -41839,8 +41839,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-10-q100.webp",
-    "w": 318,
-    "h": 358
+    "w": 954,
+    "h": 1074
    }
   },
   {
@@ -41903,8 +41903,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-10-q101.webp",
-    "w": 318,
-    "h": 354
+    "w": 954,
+    "h": 1062
    }
   },
   {
@@ -45337,8 +45337,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-11-q029.webp",
-    "w": 317,
-    "h": 133
+    "w": 951,
+    "h": 399
    }
   },
   {
@@ -58210,8 +58210,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-14-q051.webp",
-    "w": 317,
-    "h": 215
+    "w": 951,
+    "h": 645
    }
   },
   {
@@ -58338,8 +58338,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-14-q053.webp",
-    "w": 318,
-    "h": 234
+    "w": 960,
+    "h": 710
    }
   },
   {
@@ -58468,8 +58468,8 @@ window.EXAM_DATA = {
    },
    "image": {
     "src": "images/questions/set-14-q055.webp",
-    "w": 318,
-    "h": 234
+    "w": 954,
+    "h": 702
    }
   },
   {
