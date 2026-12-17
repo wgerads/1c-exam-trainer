@@ -1221,8 +1221,6 @@
     if (hintText) hintText.remove();
     const explanation = explanationBlock(question);
     if (explanation) root.querySelector('.options').after(explanation);
-    const picks = picksBlock(question);
-    if (picks) root.querySelector('.options').after(picks);
 
     document.getElementById('check').classList.add('hidden');
     document.getElementById('action').classList.add('primary');
@@ -1414,7 +1412,6 @@
             ]),
             questionImage(question),
             options,
-            picksBlock(question),
             explanationBlock(question),
           ]),
         );
@@ -1542,7 +1539,6 @@
             question.needsReview &&
               el('div', { class: 'question__note', text: '(помечен для проверки: формулировка могла распознаться не полностью)' }),
             options,
-            picksBlock(question),
             explanationBlock(question),
             categoryId === FLAGS_ID && flags[question.id].note &&
               el('div', { class: 'explain explain--hint' }, [el('b', { text: 'Заметка. ' }), flags[question.id].note]),
@@ -2205,7 +2201,6 @@
           el('div', { class: 'question', text: question.text }),
           questionImage(question),
           options,
-          picksBlock(question),
           explanationBlock(question),
         ]),
       );
